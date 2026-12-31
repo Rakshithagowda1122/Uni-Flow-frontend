@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   Bell,
@@ -60,12 +60,33 @@ export default function PortalLayout({
   term,
   searchValue = "",
   onSearchChange,
+  currentUser,
   children,
 }) {
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
-  const user = getStoredUser();
+  const [storedUser, setStoredUser] = useState(getStoredUser);
+
+  useEffect(() => {
+    const handleUserUpdated = (event) => {
+      setStoredUser(event.detail || getStoredUser());
+    };
+    const handleStorage = (event) => {
+      if (event.key === "user") {
+        setStoredUser(getStoredUser());
+      }
+    };
+    window.addEventListener("uniflow:user-updated", handleUserUpdated);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      window.removeEventListener("uniflow:user-updated", handleUserUpdated);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, []);
+
+  const user = { ...storedUser, ...(currentUser || {}) };
   const name = user.name || ROLE_LABELS[role];
+  const memberId = user.institutional_id || user.student_id || user.faculty_id || "";
   const initials = name
     .split(/\s+/)
     .filter(Boolean)
@@ -153,6 +174,11 @@ export default function PortalLayout({
             <span className="min-w-0 flex-1">
               <span className="block truncate text-xs font-semibold text-white">{name}</span>
               <span className="block truncate text-[10px] text-slate-500">{user.email || ""}</span>
+              {memberId && (
+                <span className="block truncate font-mono text-[9px] text-indigo-300/80">
+                  ID: {memberId}
+                </span>
+              )}
             </span>
             <button
               type="button"
@@ -206,12 +232,21 @@ export default function PortalLayout({
           </div>
         </header>
         <div className="border-b border-slate-800/70 bg-[#080c19] px-4 py-2 lg:hidden">
-          <nav className="flex gap-2 overflow-x-auto" aria-label="Dashboard navigation">
+          <nav className="flex items-center gap-2 overflow-x-auto" aria-label="Dashboard navigation">
             {PORTAL_NAVIGATION[role].map(({ label, href }) => (
               <a key={href} href={href} className="whitespace-nowrap rounded-lg bg-slate-900 px-3 py-2 text-xs text-slate-300">
                 {label}
               </a>
             ))}
+            <button
+              type="button"
+              onClick={signOut}
+              disabled={signingOut}
+              className="ml-auto inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-50"
+            >
+              <LogOut size={13} />
+              Sign out
+            </button>
           </nav>
         </div>
         <main className="portal-dashboard-content min-h-[calc(100vh-76px)] px-4 py-6 sm:px-7 sm:py-8">

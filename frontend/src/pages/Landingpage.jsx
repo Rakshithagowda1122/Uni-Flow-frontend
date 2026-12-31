@@ -94,16 +94,16 @@ export default function LandingPage() {
 
         <div className="flex items-center gap-3">
           <button
-            onClick={() => navigate("/login")}
-            className="px-4 py-2 border border-slate-800 hover:border-slate-700 bg-slate-900/60 text-slate-300 hover:text-white rounded-lg text-xs font-semibold tracking-wider transition-colors cursor-pointer"
+            onClick={() => navigate("/register")}
+            className="px-4 py-2 border border-slate-800 hover:border-cyan-500/50 bg-slate-900/60 text-slate-300 hover:text-cyan-300 rounded-lg text-xs font-semibold tracking-wider transition-colors cursor-pointer"
           >
-            TERMINAL ACCESS
+            CREATE ACCOUNT
           </button>
           <button
             onClick={() => navigate("/login")}
             className="px-5 py-2 bg-gradient-to-r from-cyan-400 to-cyan-500 hover:from-cyan-300 hover:to-cyan-400 text-slate-950 rounded-lg text-xs font-black tracking-wider shadow-lg shadow-cyan-500/25 active:scale-95 transition-all cursor-pointer flex items-center gap-1.5"
           >
-            ENTER PORTAL <span className="text-sm font-bold">→</span>
+            SIGN IN <span className="text-sm font-bold">→</span>
           </button>
         </div>
       </header>
@@ -186,7 +186,7 @@ export default function LandingPage() {
         >
           {/* Card 1: Student / Scholar Portal */}
           <div
-            onClick={() => navigate("/login")}
+            onClick={() => navigate("/login?role=student")}
             className="group relative p-6 bg-slate-950/70 border border-slate-800 rounded-2xl hover:border-cyan-400 transition-all duration-300 cursor-pointer shadow-lg hover:shadow-cyan-500/10 hover:-translate-y-1"
           >
             {/* Target corner reticles */}
@@ -220,7 +220,7 @@ export default function LandingPage() {
 
           {/* Card 2: Faculty Management */}
           <div
-            onClick={() => navigate("/login")}
+            onClick={() => navigate("/login?role=faculty")}
             className="group relative p-6 bg-slate-950/70 border border-slate-800 rounded-2xl hover:border-blue-400 transition-all duration-300 cursor-pointer shadow-lg hover:shadow-blue-500/10 hover:-translate-y-1"
           >
             <div className="absolute top-2 left-2 w-2 h-2 border-t-2 border-l-2 border-blue-400/40 group-hover:border-blue-400 transition-colors" />
@@ -253,7 +253,7 @@ export default function LandingPage() {
 
           {/* Card 3: Registrar Administrator */}
           <div
-            onClick={() => navigate("/login")}
+            onClick={() => navigate("/login?role=admin")}
             className="group relative p-6 bg-slate-950/70 border border-slate-800 rounded-2xl hover:border-indigo-400 transition-all duration-300 cursor-pointer shadow-lg hover:shadow-indigo-500/10 hover:-translate-y-1"
           >
             <div className="absolute top-2 left-2 w-2 h-2 border-t-2 border-l-2 border-indigo-400/40 group-hover:border-indigo-400 transition-colors" />

@@ -141,7 +141,7 @@ async def update_faculty_profile(
     payload: FacultyProfileUpdate,
     principal: FacultyAccess,
     session: TenantSession,
-) -> dict[str, str]:
+) -> dict[str, str | None]:
     user = await session.scalar(
         select(User).where(
             User.id == principal.user_id,
@@ -156,7 +156,11 @@ async def update_faculty_profile(
         raise HTTPException(status_code=422, detail="Name cannot be blank.")
     user.full_name = full_name
     await session.flush()
-    return {"id": str(user.id), "full_name": user.full_name}
+    return {
+        "id": str(user.id),
+        "full_name": user.full_name,
+        "institutional_id": user.institutional_id,
+    }
 
 
 @router.post("/me/attendance", status_code=status.HTTP_201_CREATED)
@@ -222,7 +226,7 @@ async def get_class_students(
     await ensure_assigned_class(session, principal, class_id)
     students = (
         await session.execute(
-            select(User.id, User.full_name, AttendanceRecord.status)
+            select(User.id, User.full_name, User.institutional_id, AttendanceRecord.status)
             .join(
                 Enrollment,
                 (Enrollment.student_id == User.id)
@@ -248,10 +252,11 @@ async def get_class_students(
     return [
         {
             "student_id": str(student_id),
+            "student_code": institutional_id,
             "name": full_name,
             "status": attendance_status,
         }
-        for student_id, full_name, attendance_status in students
+        for student_id, full_name, institutional_id, attendance_status in students
     ]
 
 

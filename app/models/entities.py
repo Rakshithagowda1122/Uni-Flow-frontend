@@ -95,6 +95,7 @@ class User(Base):
         ),
         UniqueConstraint("college_id", "email", name="uq_users_college_email"),
         Index("idx_users_tenant_role", "college_id", "role"),
+        Index("idx_users_tenant_institutional_id", "college_id", "institutional_id"),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -113,6 +114,8 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(255), nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     full_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    institutional_id: Mapped[str | None] = mapped_column(String(64))
+    semester: Mapped[str | None] = mapped_column(String(64))
     role: Mapped[str] = mapped_column(String(20), nullable=False)
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, server_default=text("'active'")

@@ -13,7 +13,7 @@ import {
   Save,
   Sparkles,
 } from "lucide-react";
-import { apiRequest } from "../api/client.js";
+import { apiRequest, setClientUser } from "../api/client.js";
 import AnimatedContent from "../components/AnimatedContent.jsx";
 import PortalLayout from "../components/PortalLayout.jsx";
 
@@ -100,6 +100,7 @@ export default function StudentDashboard() {
   const [errorMessage, setErrorMessage] = useState("");
   const [editingProfile, setEditingProfile] = useState(false);
   const [profileNameDraft, setProfileNameDraft] = useState("");
+  const [profileSemesterDraft, setProfileSemesterDraft] = useState("");
   const [profileSaving, setProfileSaving] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -205,15 +206,26 @@ export default function StudentDashboard() {
     try {
       const updated = await apiRequest("/students/me/profile", {
         method: "PATCH",
-        body: JSON.stringify({ full_name: profileNameDraft }),
+        body: JSON.stringify({
+          full_name: profileNameDraft,
+          semester: profileSemesterDraft || null,
+        }),
       });
       setDashboard((current) => ({
         ...current,
-        student_profile: { ...current.student_profile, name: updated.full_name },
+        student_profile: {
+          ...current.student_profile,
+          name: updated.full_name,
+          semester: updated.semester || current.student_profile.semester,
+        },
       }));
       try {
         const storedUser = JSON.parse(localStorage.getItem("user") || "{}");
-        localStorage.setItem("user", JSON.stringify({ ...storedUser, name: updated.full_name }));
+        setClientUser({
+          ...storedUser,
+          name: updated.full_name,
+          semester: updated.semester ?? storedUser.semester,
+        });
       } catch {
         localStorage.removeItem("user");
       }
@@ -262,7 +274,17 @@ export default function StudentDashboard() {
     : "No marks recorded yet";
 
   return (
-    <PortalLayout role="student" term={term} searchValue={search} onSearchChange={setSearch}>
+    <PortalLayout
+      role="student"
+      term={term || (profile.semester && profile.semester !== "Not assigned" ? profile.semester : "")}
+      searchValue={search}
+      onSearchChange={setSearch}
+      currentUser={{
+        name: profile.name,
+        email: profile.email,
+        institutional_id: profile.student_id || profile.institutional_id,
+      }}
+    >
       <div className="mx-auto max-w-7xl space-y-7">
         {errorMessage && (
           <div role="alert" className="flex items-center justify-between gap-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-100">
@@ -285,9 +307,10 @@ export default function StudentDashboard() {
                 </h1>
                 <p className="mt-3 text-xs text-slate-300/80">
                   {profile.program || "Department not assigned"}
-                  {profile.semester && profile.semester !== "Semester not assigned"
+                  {profile.semester && profile.semester !== "Semester not assigned" && profile.semester !== "Not assigned"
                     ? ` · ${profile.semester}`
                     : ""}
+                  {profile.student_id ? ` · ID: ${profile.student_id}` : ""}
                   {profile.email ? ` · ${profile.email}` : ""}
                 </p>
                 <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -317,13 +340,33 @@ export default function StudentDashboard() {
                     <label className="text-[10px] text-slate-400">Display name
                       <input required maxLength={150} value={profileNameDraft} onChange={(event) => setProfileNameDraft(event.target.value)} className="mt-1 block rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white" />
                     </label>
+                    <label className="text-[10px] text-slate-400">Semester
+                      <select value={profileSemesterDraft} onChange={(event) => setProfileSemesterDraft(event.target.value)} className="mt-1 block rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white">
+                        <option value="">Not assigned</option>
+                        {["Semester 1", "Semester 2", "Semester 3", "Semester 4", "Semester 5", "Semester 6", "Semester 7", "Semester 8"].map((sem) => (
+                          <option key={sem} value={sem}>{sem}</option>
+                        ))}
+                      </select>
+                    </label>
                     <button type="submit" disabled={profileSaving} className="inline-flex items-center gap-1 rounded-lg bg-indigo-500 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
                       <Save size={13} /> {profileSaving ? "Saving…" : "Save profile"}
                     </button>
                     <button type="button" onClick={() => setEditingProfile(false)} className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300">Cancel</button>
                   </form>
                 ) : (
-                  <button type="button" onClick={() => { setProfileNameDraft(profile.name); setEditingProfile(true); }} className="mt-4 inline-flex items-center gap-1 rounded-lg border border-white/10 px-3 py-2 text-[10px] text-slate-300 transition hover:border-indigo-300/50 hover:text-white">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileNameDraft(profile.name);
+                      setProfileSemesterDraft(
+                        profile.semester && profile.semester !== "Not assigned" && profile.semester !== "Semester not assigned"
+                          ? profile.semester
+                          : ""
+                      );
+                      setEditingProfile(true);
+                    }}
+                    className="mt-4 inline-flex items-center gap-1 rounded-lg border border-white/10 px-3 py-2 text-[10px] text-slate-300 transition hover:border-indigo-300/50 hover:text-white"
+                  >
                     <Pencil size={12} /> Edit profile
                   </button>
                 )}
@@ -631,8 +674,55 @@ export default function StudentDashboard() {
           </article>
         </section>
 
-        <section id="profile" className="scroll-mt-28 border-t border-slate-800/70 pt-5 text-[10px] text-slate-600">
-          Student profile · {profile.name} · {profile.email} · {profile.program || "Department not assigned"}
+        <section id="profile" className={`scroll-mt-28 ${panelClass} p-5 sm:p-6`}>
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+            <div>
+              <h2 className="text-sm font-semibold text-white">My Profile</h2>
+              <p className="mt-1 text-[11px] text-slate-500">Your registered student account details</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setProfileNameDraft(profile.name);
+                setProfileSemesterDraft(
+                  profile.semester && profile.semester !== "Not assigned" && profile.semester !== "Semester not assigned"
+                    ? profile.semester
+                    : ""
+                );
+                setEditingProfile(true);
+                document.getElementById("overview")?.scrollIntoView({ behavior: "smooth" });
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-200 hover:border-indigo-500"
+            >
+              <Pencil size={12} /> Edit details
+            </button>
+          </div>
+          <dl className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+            <div className="rounded-xl border border-slate-800/70 bg-slate-950/50 p-3.5">
+              <dt className="text-[10px] uppercase tracking-wider text-slate-500">Full Name</dt>
+              <dd className="mt-1 font-medium text-slate-100">{profile.name}</dd>
+            </div>
+            <div className="rounded-xl border border-slate-800/70 bg-slate-950/50 p-3.5">
+              <dt className="text-[10px] uppercase tracking-wider text-slate-500">Email Address</dt>
+              <dd className="mt-1 font-medium text-slate-100 break-all">{profile.email}</dd>
+            </div>
+            <div className="rounded-xl border border-slate-800/70 bg-slate-950/50 p-3.5">
+              <dt className="text-[10px] uppercase tracking-wider text-slate-500">Student ID</dt>
+              <dd className="mt-1 font-mono font-medium text-indigo-300">{profile.student_id || "Not assigned"}</dd>
+            </div>
+            <div className="rounded-xl border border-slate-800/70 bg-slate-950/50 p-3.5">
+              <dt className="text-[10px] uppercase tracking-wider text-slate-500">Department</dt>
+              <dd className="mt-1 font-medium text-slate-100">{profile.program || "Department not assigned"}</dd>
+            </div>
+            <div className="rounded-xl border border-slate-800/70 bg-slate-950/50 p-3.5">
+              <dt className="text-[10px] uppercase tracking-wider text-slate-500">Semester</dt>
+              <dd className="mt-1 font-medium text-slate-100">{profile.semester || "Not assigned"}</dd>
+            </div>
+            <div className="rounded-xl border border-slate-800/70 bg-slate-950/50 p-3.5">
+              <dt className="text-[10px] uppercase tracking-wider text-slate-500">Campus</dt>
+              <dd className="mt-1 font-medium text-slate-100">{profile.college_name || "UniFlow Campus"}</dd>
+            </div>
+          </dl>
         </section>
       </div>
     </PortalLayout>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { apiRequest } from "../api/client.js";
+import { apiRequest, setClientUser } from "../api/client.js";
 import AnimatedContent from "../components/AnimatedContent.jsx";
 import PortalLayout from "../components/PortalLayout.jsx";
 
@@ -228,7 +228,7 @@ export default function FacultyDashboard() {
       }));
       try {
         const storedUser = JSON.parse(localStorage.getItem("user") || "{}");
-        localStorage.setItem("user", JSON.stringify({ ...storedUser, name: updated.full_name }));
+        setClientUser({ ...storedUser, name: updated.full_name });
       } catch {
         localStorage.removeItem("user");
       }
@@ -641,13 +641,23 @@ export default function FacultyDashboard() {
     <PortalLayout
       role="faculty"
       term={[...new Set(data.lectures.map((lecture) => lecture.term).filter(Boolean))].join(", ")}
+      currentUser={{
+        name: data.faculty.name,
+        email: data.faculty.email,
+        institutional_id: data.faculty.faculty_id || data.faculty.institutional_id,
+      }}
     >
       <div className="mx-auto max-w-7xl space-y-8">
         <section id="overview" className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
             <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-indigo-300">Faculty overview</p>
             <h1 className="mt-2 text-2xl font-semibold tracking-tight text-white">Welcome, {data.faculty.name}</h1>
-            <p className="mt-2 text-xs text-slate-400">{data.faculty.department} · {data.faculty.email}</p>
+            <p className="mt-2 text-xs text-slate-400">
+              {data.faculty.department}
+              {data.faculty.faculty_id ? ` · ID: ${data.faculty.faculty_id}` : ""}
+              · {data.faculty.email}
+              {data.faculty.college_name ? ` · ${data.faculty.college_name}` : ""}
+            </p>
           </div>
           {editingProfile ? (
             <form onSubmit={handleProfileSave} className="flex flex-wrap items-end gap-2">
@@ -1275,7 +1285,7 @@ export default function FacultyDashboard() {
                         <div>
                           <p className="text-sm font-semibold text-white">{student.name}</p>
                           <span className="text-xs text-slate-400 font-mono">
-                            ID: {student.student_id}
+                            ID: {student.student_code || student.student_id}
                           </span>
                         </div>
 

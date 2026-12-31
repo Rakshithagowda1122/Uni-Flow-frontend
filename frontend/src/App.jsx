@@ -6,7 +6,7 @@ import {
   Routes,
   useNavigate,
 } from "react-router-dom";
-import { apiRequest, clearClientSession } from "./api/client.js";
+import { apiRequest, clearClientSession, setClientUser } from "./api/client.js";
 import LandingPage from "./pages/Landingpage.jsx";
 import Login from "./pages/login.jsx";
 import AdminDashboard from "./pages/AdminDashboard.jsx";
@@ -19,14 +19,6 @@ const ROLE_PATHS = {
   student: "/student",
 };
 
-function parseStoredUser(value) {
-  try {
-    return JSON.parse(value);
-  } catch {
-    return null;
-  }
-}
-
 function ProtectedPortal({ role, children }) {
   const [authorized, setAuthorized] = useState(false);
   const [checking, setChecking] = useState(true);
@@ -36,22 +28,14 @@ function ProtectedPortal({ role, children }) {
     document.documentElement.classList.add("session-checking");
     setChecking(true);
 
-    const storedUser = parseStoredUser(localStorage.getItem("user"));
-    if (!storedUser || typeof storedUser.role !== "string") {
-      clearClientSession();
-      setAuthorized(false);
-      navigate("/login", { replace: true });
-      setChecking(false);
-      document.documentElement.classList.remove("session-checking");
-      return;
-    }
-
     try {
       const session = await apiRequest("/auth/session");
       const sessionRole = session?.user?.role?.toLowerCase();
       if (!session?.authenticated || !ROLE_PATHS[sessionRole]) {
         throw new Error("The server returned an invalid session.");
       }
+
+      setClientUser(session.user);
 
       if (sessionRole !== role) {
         setAuthorized(false);
@@ -128,7 +112,8 @@ export default function App() {
         <main className="flex-1">
           <Routes>
             <Route path="/" element={<LandingPage />} />
-            <Route path="/login" element={<Login />} />
+            <Route path="/login" element={<Login initialMode="login" />} />
+            <Route path="/register" element={<Login initialMode="register" />} />
             <Route
               path="/admin"
               element={

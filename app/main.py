@@ -47,6 +47,29 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
                     "auth_version INTEGER NOT NULL DEFAULT 0"
                 )
             )
+            await connection.execute(
+                text(
+                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS "
+                    "institutional_id VARCHAR(64)"
+                )
+            )
+            await connection.execute(
+                text(
+                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS "
+                    "semester VARCHAR(64)"
+                )
+            )
+            try:
+                await connection.execute(
+                    text(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS "
+                        "uq_users_college_institutional_id "
+                        "ON users (college_id, LOWER(institutional_id)) "
+                        "WHERE institutional_id IS NOT NULL"
+                    )
+                )
+            except Exception as index_exc:
+                logger.warning("Could not ensure institutional_id unique index: %s", index_exc)
             for table_name in TENANT_TABLES:
                 await connection.execute(
                     text(f"ALTER TABLE {table_name} ENABLE ROW LEVEL SECURITY")
@@ -80,20 +103,32 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="UniFlow API", version="1.0.0", lifespan=lifespan)
 
-# Explicitly configure live Vercel production origin, removing localhost and avoiding wildcard *
+# Explicitly configure live Vercel production origin and avoid wildcard *
 VERCEL_PRODUCTION_URL = "https://uni-flow-frontend-nine.vercel.app"
+LOCAL_DEV_ORIGINS = (
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+)
+settings = get_settings()
+is_dev_environment = settings.environment.lower() in {"development", "test"}
 raw_origins = [
     origin.strip()
-    for origin in get_settings().frontend_origins.split(",")
+    for origin in settings.frontend_origins.split(",")
     if origin.strip()
 ]
 allowed_origins = [
     origin
     for origin in raw_origins
-    if "localhost" not in origin and "127.0.0.1" not in origin and origin != "*"
+    if origin != "*" and (is_dev_environment or ("localhost" not in origin and "127.0.0.1" not in origin))
 ]
 if VERCEL_PRODUCTION_URL not in allowed_origins:
     allowed_origins.append(VERCEL_PRODUCTION_URL)
+if is_dev_environment:
+    for dev_origin in LOCAL_DEV_ORIGINS:
+        if dev_origin not in allowed_origins:
+            allowed_origins.append(dev_origin)
 
 app.add_middleware(
     CORSMiddleware,

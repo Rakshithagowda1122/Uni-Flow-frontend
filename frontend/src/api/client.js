@@ -19,6 +19,12 @@ export function clearClientSession() {
   window.dispatchEvent(new Event("uniflow:session-ended"));
 }
 
+export function setClientUser(user) {
+  if (typeof window === "undefined" || !user) return;
+  window.localStorage.setItem("user", JSON.stringify(user));
+  window.dispatchEvent(new CustomEvent("uniflow:user-updated", { detail: user }));
+}
+
 export async function checkApiHealth() {
   const healthUrl = API_BASE_URL.startsWith("/")
     ? "/api/health"
@@ -78,6 +84,9 @@ export async function apiRequest(endpoint, options = {}) {
   if (
     response.status === 401 &&
     !normalizedEndpoint.includes("/auth/login") &&
+    !normalizedEndpoint.includes("/auth/register") &&
+    !normalizedEndpoint.includes("/auth/campuses") &&
+    !normalizedEndpoint.includes("/auth/session") &&
     typeof window !== "undefined"
   ) {
     clearClientSession();

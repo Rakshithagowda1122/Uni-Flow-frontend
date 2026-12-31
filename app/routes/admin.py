@@ -25,6 +25,7 @@ from app.models import (
     Notice,
     User,
 )
+from app.security import hash_password
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 AdminAccess = Annotated[
@@ -69,6 +70,8 @@ class CampusUserUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=150)
     status: Literal["active", "inactive", "suspended"]
     department_id: UUID | None = None
+    institutional_id: str | None = Field(default=None, max_length=64)
+    semester: str | None = Field(default=None, max_length=64)
 
     model_config = ConfigDict(extra="forbid")
 
@@ -86,6 +89,54 @@ class CampusUserUpdate(BaseModel):
     def normalize_department_id(cls, v: object) -> object:
         if v is None or v == "" or v == "none" or v == "null":
             return None
+        return v
+
+    @field_validator("institutional_id", "semester", mode="before")
+    @classmethod
+    def normalize_optional_str(cls, v: object) -> object:
+        if isinstance(v, str):
+            return v.strip() or None
+        return v
+
+
+class CampusUserCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=150)
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=255)
+    password: str = Field(min_length=6, max_length=256)
+    role: Literal["ADMIN", "FACULTY", "STUDENT"]
+    status: Literal["active", "inactive", "suspended"] = "active"
+    department_id: UUID | None = None
+    institutional_id: str | None = Field(default=None, max_length=64)
+    semester: str | None = Field(default=None, max_length=64)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def normalize_role(cls, v: object) -> object:
+        if isinstance(v, str):
+            return v.strip().upper()
+        return v
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def normalize_status(cls, v: object) -> str:
+        if isinstance(v, str):
+            return v.strip().lower()
+        return v
+
+    @field_validator("department_id", mode="before")
+    @classmethod
+    def normalize_department_id(cls, v: object) -> object:
+        if v is None or v == "" or v == "none" or v == "null":
+            return None
+        return v
+
+    @field_validator("institutional_id", "semester", mode="before")
+    @classmethod
+    def normalize_optional_str(cls, v: object) -> object:
+        if isinstance(v, str):
+            return v.strip() or None
         return v
 
 
@@ -310,6 +361,7 @@ async def get_campus_users(
     principal: AdminAccess,
     session: TenantSession,
     search: str = Query(default="", max_length=100),
+    role: Literal["ADMIN", "FACULTY", "STUDENT"] | None = Query(default=None),
 ) -> list[dict[str, object]]:
     statement = (
         select(User, Department.name)
@@ -322,11 +374,15 @@ async def get_campus_users(
         .order_by(User.role, User.full_name)
         .limit(500)
     )
+    if role is not None:
+        statement = statement.where(User.role == role)
     normalized_search = search.strip()
     if normalized_search:
         pattern = f"%{normalized_search}%"
         statement = statement.where(
-            User.full_name.ilike(pattern) | User.email.ilike(pattern)
+            User.full_name.ilike(pattern)
+            | User.email.ilike(pattern)
+            | User.institutional_id.ilike(pattern)
         )
     rows = (await session.execute(statement)).all()
     return [
@@ -336,11 +392,81 @@ async def get_campus_users(
             "email": user.email,
             "role": user.role,
             "status": user.status,
+            "institutional_id": user.institutional_id,
+            "semester": user.semester,
             "department": department_name,
             "department_id": str(user.department_id) if user.department_id else None,
+            "created_at": user.created_at,
+            "last_login_at": user.last_login_at,
         }
         for user, department_name in rows
     ]
+
+
+@router.post("/users", status_code=status.HTTP_201_CREATED)
+async def create_campus_user(
+    payload: CampusUserCreate,
+    principal: AdminAccess,
+    session: TenantSession,
+) -> dict[str, object]:
+    name = payload.name.strip()
+    email = payload.email.strip().lower()
+    if not name:
+        raise HTTPException(status_code=422, detail="Name cannot be blank.")
+    existing_email = await session.scalar(
+        select(User.id).where(
+            User.college_id == principal.college_id,
+            func.lower(User.email) == email,
+        )
+    )
+    if existing_email is not None:
+        raise HTTPException(status_code=409, detail="A user with this email already exists on this campus.")
+    if payload.institutional_id:
+        existing_id = await session.scalar(
+            select(User.id).where(
+                User.college_id == principal.college_id,
+                func.lower(User.institutional_id) == payload.institutional_id.lower(),
+            )
+        )
+        if existing_id is not None:
+            raise HTTPException(status_code=409, detail="This ID is already assigned to another campus user.")
+    department_name: str | None = None
+    if payload.department_id is not None:
+        department = await session.scalar(
+            select(Department).where(
+                Department.id == payload.department_id,
+                Department.college_id == principal.college_id,
+            )
+        )
+        if department is None:
+            raise HTTPException(status_code=422, detail="Department must belong to this campus.")
+        department_name = department.name
+    user = User(
+        college_id=principal.college_id,
+        department_id=payload.department_id,
+        email=email,
+        password_hash=hash_password(payload.password),
+        full_name=name,
+        institutional_id=payload.institutional_id,
+        semester=payload.semester if payload.role == "STUDENT" else None,
+        role=payload.role,
+        status=payload.status,
+    )
+    session.add(user)
+    await session.flush()
+    return {
+        "id": str(user.id),
+        "name": user.full_name,
+        "email": user.email,
+        "role": user.role,
+        "status": user.status,
+        "institutional_id": user.institutional_id,
+        "semester": user.semester,
+        "department": department_name,
+        "department_id": str(user.department_id) if user.department_id else None,
+        "created_at": user.created_at,
+        "last_login_at": user.last_login_at,
+    }
 
 
 @router.put("/campus")
@@ -389,6 +515,21 @@ async def update_campus_user(
         )
         if department is None:
             raise HTTPException(status_code=422, detail="Department must belong to this campus.")
+    if payload.institutional_id is not None:
+        conflicting_id = await session.scalar(
+            select(User.id).where(
+                User.college_id == principal.college_id,
+                func.lower(User.institutional_id) == payload.institutional_id.lower(),
+                User.id != user.id,
+            )
+        )
+        if conflicting_id is not None:
+            raise HTTPException(status_code=409, detail="This ID is already assigned to another campus user.")
+        user.institutional_id = payload.institutional_id
+    elif "institutional_id" in payload.model_fields_set:
+        user.institutional_id = None
+    if "semester" in payload.model_fields_set:
+        user.semester = payload.semester if user.role == UserRole.STUDENT.value else None
     user.full_name = name
     user.status = payload.status
     user.department_id = payload.department_id
@@ -405,9 +546,32 @@ async def update_campus_user(
         "email": user.email,
         "role": user.role,
         "status": user.status,
+        "institutional_id": user.institutional_id,
+        "semester": user.semester,
         "department": department_name,
         "department_id": str(user.department_id) if user.department_id else None,
+        "created_at": user.created_at,
+        "last_login_at": user.last_login_at,
     }
+
+
+@router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_campus_user(
+    user_id: UUID,
+    principal: AdminAccess,
+    session: TenantSession,
+) -> None:
+    user = await session.scalar(
+        select(User).where(
+            User.id == user_id,
+            User.college_id == principal.college_id,
+        )
+    )
+    if user is None:
+        raise HTTPException(status_code=404, detail="Campus user was not found.")
+    if user.id == principal.user_id:
+        raise HTTPException(status_code=422, detail="You cannot delete your own admin account.")
+    await session.delete(user)
 
 
 @router.get("/timetable")

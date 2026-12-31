@@ -37,8 +37,8 @@ TenantSession = Annotated[AsyncSession, Depends(get_tenant_session)]
 DEFAULTS: dict[str, dict[str, Any]] = {
     "ADMIN": {
         "institution": {
-            "name": "UniFlow Central Institute of Technology",
-            "term": "Fall Semester 2026",
+            "name": "University Campus",
+            "term": "Academic term not set",
             "system_status": "Operational",
         },
         "stats": {
@@ -141,8 +141,17 @@ async def get_dashboard(
     data = dict(record.data)
     if principal.role == UserRole.ADMIN:
         college = await session.get(College, principal.college_id)
+        admin_user = await session.get(User, principal.user_id)
         if college is not None:
             data.setdefault("institution", {})["name"] = college.name
+            data["institution"]["slug"] = college.slug
+        if admin_user is not None:
+            data["admin_profile"] = {
+                "name": admin_user.full_name,
+                "email": admin_user.email,
+                "institutional_id": admin_user.institutional_id,
+                "college_name": college.name if college is not None else None,
+            }
         data.setdefault("stats", {})["total_students"] = await session.scalar(
             select(func.count(User.id)).where(
                 User.college_id == principal.college_id,
@@ -155,6 +164,18 @@ async def get_dashboard(
                 User.college_id == principal.college_id,
                 User.role == UserRole.FACULTY.value,
                 User.status == "active",
+            )
+        )
+        data["stats"]["total_admins"] = await session.scalar(
+            select(func.count(User.id)).where(
+                User.college_id == principal.college_id,
+                User.role == UserRole.ADMIN.value,
+                User.status == "active",
+            )
+        )
+        data["stats"]["total_users"] = await session.scalar(
+            select(func.count(User.id)).where(
+                User.college_id == principal.college_id,
             )
         )
         terms = (
@@ -202,10 +223,15 @@ async def get_dashboard(
             if user is not None and user.department_id is not None
             else None
         )
+        college = await session.get(College, principal.college_id)
         if principal.role == UserRole.STUDENT and user is not None:
             student_profile = dict(data.get("student_profile", {}))
             student_profile["name"] = user.full_name
             student_profile["email"] = user.email
+            student_profile["student_id"] = user.institutional_id
+            student_profile["institutional_id"] = user.institutional_id
+            student_profile["department_id"] = str(user.department_id) if user.department_id else None
+            student_profile["college_name"] = college.name if college is not None else None
             student_profile["program"] = (
                 department.name if department is not None else "Department not assigned"
             )
@@ -237,10 +263,14 @@ async def get_dashboard(
                 )
             ).scalars().all()
             student_profile["semester"] = (
-                ", ".join(student_terms) if student_terms else "No active term"
+                user.semester
+                or (", ".join(student_terms) if student_terms else "Not assigned")
+            )
+            student_profile["active_term"] = (
+                ", ".join(student_terms) if student_terms else None
             )
             student_profile["enrollment_status"] = (
-                "Enrolled" if student_terms else "No active enrollments"
+                "Enrolled" if student_terms else "Active Account"
             )
             student_profile["advisory_batch"] = (
                 ", ".join(section for section in student_sections if section)
@@ -251,6 +281,10 @@ async def get_dashboard(
             instructor = dict(data.get("instructor", {}))
             instructor["name"] = user.full_name
             instructor["email"] = user.email
+            instructor["faculty_id"] = user.institutional_id
+            instructor["institutional_id"] = user.institutional_id
+            instructor["department_id"] = str(user.department_id) if user.department_id else None
+            instructor["college_name"] = college.name if college is not None else None
             if department is not None:
                 instructor["department"] = department.name
             data["instructor"] = instructor
@@ -404,10 +438,15 @@ async def read_faculty_dashboard(
     user = await session.get(User, principal.user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="Faculty profile was not found.")
+    college = await session.get(College, principal.college_id)
     instructor = dict(data.get("instructor", {}))
     instructor["name"] = user.full_name
     instructor["email"] = user.email
-    instructor["designation"] = "Faculty"
+    instructor["faculty_id"] = user.institutional_id
+    instructor["institutional_id"] = user.institutional_id
+    instructor["college_name"] = college.name if college is not None else None
+    instructor["department_id"] = str(user.department_id) if user.department_id else None
+    instructor["designation"] = instructor.get("designation") or "Faculty"
     instructor["department"] = "Department not assigned"
     if user.department_id is not None:
         department = await session.get(Department, user.department_id)

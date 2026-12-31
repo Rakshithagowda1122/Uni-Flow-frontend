@@ -9,6 +9,7 @@ import {
   Pencil,
   Save,
   Trash2,
+  UserPlus,
   Users,
   X,
 } from "lucide-react";
@@ -91,6 +92,20 @@ export default function AdminDashboard() {
   const [loading, setLoading] = useState(true);
   const [savingNotice, setSavingNotice] = useState(false);
   const [editingNoticeId, setEditingNoticeId] = useState("");
+  const [roleFilter, setRoleFilter] = useState("ALL");
+  const [showAddUser, setShowAddUser] = useState(false);
+  const [newUserForm, setNewUserForm] = useState({
+    name: "",
+    email: "",
+    password: "",
+    role: "STUDENT",
+    institutional_id: "",
+    semester: "Semester 1",
+    department_id: "",
+    status: "active",
+  });
+  const [creatingUser, setCreatingUser] = useState(false);
+  const [deletingUserId, setDeletingUserId] = useState("");
   const [editingUser, setEditingUser] = useState(null);
   const [savingUserId, setSavingUserId] = useState("");
   const [attendanceDrafts, setAttendanceDrafts] = useState({});
@@ -142,15 +157,32 @@ export default function AdminDashboard() {
     return () => window.clearTimeout(timeout);
   }, [loadData]);
 
+  const currentUserId = useMemo(() => {
+    try {
+      return JSON.parse(localStorage.getItem("user") || "{}").id || "";
+    } catch {
+      return "";
+    }
+  }, []);
+
   const normalizedSearch = search.trim().toLowerCase();
   const filteredUsers = useMemo(
     () =>
-      users.filter((user) =>
-        [user.name, user.email, user.role, user.department]
+      users.filter((user) => {
+        if (roleFilter !== "ALL" && user.role !== roleFilter) return false;
+        if (!normalizedSearch) return true;
+        return [
+          user.name,
+          user.email,
+          user.role,
+          user.department,
+          user.institutional_id,
+          user.semester,
+        ]
           .filter(Boolean)
-          .some((value) => String(value).toLowerCase().includes(normalizedSearch)),
-      ),
-    [users, normalizedSearch],
+          .some((value) => String(value).toLowerCase().includes(normalizedSearch));
+      }),
+    [users, roleFilter, normalizedSearch],
   );
   const filteredAudit = useMemo(
     () =>
@@ -245,6 +277,64 @@ export default function AdminDashboard() {
     }
   };
 
+  const createUser = async (event) => {
+    event.preventDefault();
+    setCreatingUser(true);
+    setErrorMessage("");
+    setSuccessMessage("");
+    try {
+      const payload = {
+        name: newUserForm.name.trim(),
+        email: newUserForm.email.trim().toLowerCase(),
+        password: newUserForm.password,
+        role: newUserForm.role,
+        status: newUserForm.status,
+        department_id: newUserForm.department_id || null,
+        institutional_id: newUserForm.institutional_id.trim() || null,
+        semester: newUserForm.role === "STUDENT" ? newUserForm.semester || null : null,
+      };
+      const created = await apiRequest("/admin/users", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      setUsers((current) => [created, ...current]);
+      setNewUserForm({
+        name: "",
+        email: "",
+        password: "",
+        role: "STUDENT",
+        institutional_id: "",
+        semester: "Semester 1",
+        department_id: "",
+        status: "active",
+      });
+      setShowAddUser(false);
+      await loadData();
+      setSuccessMessage(`Account created for ${created.name} (${created.role.toLowerCase()}).`);
+    } catch (error) {
+      setErrorMessage(error.message || "Unable to create user account.");
+    } finally {
+      setCreatingUser(false);
+    }
+  };
+
+  const deleteUser = async (user) => {
+    if (!globalThis.confirm(`Delete account for "${user.name}" (${user.email})? This cannot be undone.`)) return;
+    setDeletingUserId(user.id);
+    setErrorMessage("");
+    setSuccessMessage("");
+    try {
+      await apiRequest(`/admin/users/${user.id}`, { method: "DELETE" });
+      setUsers((current) => current.filter((item) => item.id !== user.id));
+      await loadData();
+      setSuccessMessage(`Deleted account for ${user.name}.`);
+    } catch (error) {
+      setErrorMessage(error.message || "Unable to delete this user account.");
+    } finally {
+      setDeletingUserId("");
+    }
+  };
+
   const saveUser = async (event) => {
     event.preventDefault();
     if (!editingUser) return;
@@ -264,6 +354,8 @@ export default function AdminDashboard() {
           name: editingUser.name.trim(),
           status,
           department_id,
+          institutional_id: editingUser.institutional_id?.trim() || null,
+          semester: editingUser.role === "STUDENT" ? (editingUser.semester?.trim() || null) : null,
         }),
       });
       setUsers((current) => current.map((user) => user.id === updated.id ? updated : user));
@@ -391,11 +483,22 @@ export default function AdminDashboard() {
   const counts = attendance?.status_counts || {};
   const stats = dashboard?.stats || {};
   const institution = dashboard?.institution || {};
+  const adminProfile = dashboard?.admin_profile || null;
   const attendancePercentage =
     attendance?.record_count > 0 ? `${attendance.attendance_percentage}%` : "No records";
 
   return (
-    <PortalLayout role="admin" term={institution.term} searchValue={search} onSearchChange={setSearch}>
+    <PortalLayout
+      role="admin"
+      term={institution.term}
+      searchValue={search}
+      onSearchChange={setSearch}
+      currentUser={adminProfile ? {
+        name: adminProfile.name,
+        email: adminProfile.email,
+        institutional_id: adminProfile.institutional_id,
+      } : undefined}
+    >
       <div className="mx-auto max-w-7xl space-y-7">
         <section id="overview" className="scroll-mt-28">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
@@ -422,7 +525,9 @@ export default function AdminDashboard() {
                 </div>
               )}
               <p className="mt-2 text-xs text-slate-400">
-                Live student, faculty, timetable, and attendance records from your campus.
+                {adminProfile
+                  ? `Signed in as ${adminProfile.name} (${adminProfile.email}) $· Manage students, faculty, and campus operations.`
+                  : "Live student, faculty, timetable, and attendance records from your campus."}
               </p>
             </div>
             <button
@@ -485,9 +590,9 @@ export default function AdminDashboard() {
           />
           <MetricCard
             icon={Activity}
-            label="Attendance records"
-            value={attendance?.record_count ?? "—"}
-            detail="Tenant-scoped database records"
+            label="Total registered users"
+            value={stats.total_users ?? users.length}
+            detail={`${stats.total_admins ?? users.filter((u) => u.role === "ADMIN").length} active admin${(stats.total_admins ?? 0) === 1 ? "" : "s"} · ${attendance?.record_count ?? 0} attendance logs`}
             accent="text-amber-200"
             delay={0.24}
           />
@@ -611,25 +716,174 @@ export default function AdminDashboard() {
         </section>
 
         <section id="directory" className={`scroll-mt-28 ${panelClass} overflow-hidden`}>
-          <div className="flex items-center justify-between border-b border-slate-800 p-5 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 p-5 sm:px-6">
             <div>
-              <h2 className="text-sm font-semibold text-white">Campus directory</h2>
+              <h2 className="text-sm font-semibold text-white">User Account Management</h2>
               <p className="mt-1 text-[11px] text-slate-500">
-                {filteredUsers.length} of {users.length} tenant users
+                {filteredUsers.length} of {users.length} registered campus accounts
               </p>
             </div>
-            <Users size={17} className="text-slate-500" />
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex rounded-lg border border-slate-800 bg-slate-950/70 p-0.5 text-[11px]">
+                {[
+                  ["ALL", `All (${users.length})`],
+                  ["STUDENT", `Students (${users.filter((u) => u.role === "STUDENT").length})`],
+                  ["FACULTY", `Faculty (${users.filter((u) => u.role === "FACULTY").length})`],
+                  ["ADMIN", `Admins (${users.filter((u) => u.role === "ADMIN").length})`],
+                ].map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setRoleFilter(value)}
+                    className={`rounded-md px-2.5 py-1 transition cursor-pointer ${
+                      roleFilter === value
+                        ? "bg-indigo-500 text-white font-semibold"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddUser((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-400 cursor-pointer"
+              >
+                <UserPlus size={14} /> Add User
+              </button>
+            </div>
           </div>
+
+          {showAddUser && (
+            <form onSubmit={createUser} className="grid gap-3 border-b border-slate-800 bg-slate-950/60 p-5 sm:grid-cols-2 lg:grid-cols-4">
+              <label className="text-[11px] text-slate-400">
+                Full Name
+                <input
+                  required
+                  maxLength={150}
+                  value={newUserForm.name}
+                  onChange={(e) => setNewUserForm({ ...newUserForm, name: e.target.value })}
+                  placeholder="Full name"
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                />
+              </label>
+              <label className="text-[11px] text-slate-400">
+                Email Address
+                <input
+                  required
+                  type="email"
+                  maxLength={255}
+                  value={newUserForm.email}
+                  onChange={(e) => setNewUserForm({ ...newUserForm, email: e.target.value })}
+                  placeholder="user@college.edu"
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                />
+              </label>
+              <label className="text-[11px] text-slate-400">
+                Password (hashed securely)
+                <input
+                  required
+                  type="password"
+                  minLength={6}
+                  maxLength={256}
+                  value={newUserForm.password}
+                  onChange={(e) => setNewUserForm({ ...newUserForm, password: e.target.value })}
+                  placeholder="Min. 6 characters"
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                />
+              </label>
+              <label className="text-[11px] text-slate-400">
+                Role
+                <select
+                  value={newUserForm.role}
+                  onChange={(e) => setNewUserForm({ ...newUserForm, role: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                >
+                  <option value="STUDENT">Student</option>
+                  <option value="FACULTY">Faculty</option>
+                  <option value="ADMIN">Admin</option>
+                </select>
+              </label>
+              <label className="text-[11px] text-slate-400">
+                {newUserForm.role === "STUDENT" ? "Student ID" : newUserForm.role === "FACULTY" ? "Faculty ID" : "Admin ID"}
+                <input
+                  maxLength={64}
+                  value={newUserForm.institutional_id}
+                  onChange={(e) => setNewUserForm({ ...newUserForm, institutional_id: e.target.value })}
+                  placeholder="e.g. STU2026001"
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                />
+              </label>
+              <label className="text-[11px] text-slate-400">
+                Department
+                <select
+                  value={newUserForm.department_id}
+                  onChange={(e) => setNewUserForm({ ...newUserForm, department_id: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                >
+                  <option value="">No department</option>
+                  {(dashboard?.departments || []).map((department) => (
+                    <option key={department.id} value={department.id}>{department.name}</option>
+                  ))}
+                </select>
+              </label>
+              {newUserForm.role === "STUDENT" ? (
+                <label className="text-[11px] text-slate-400">
+                  Semester
+                  <select
+                    value={newUserForm.semester}
+                    onChange={(e) => setNewUserForm({ ...newUserForm, semester: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                  >
+                    {["Semester 1", "Semester 2", "Semester 3", "Semester 4", "Semester 5", "Semester 6", "Semester 7", "Semester 8"].map((sem) => (
+                      <option key={sem} value={sem}>{sem}</option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <label className="text-[11px] text-slate-400">
+                  Status
+                  <select
+                    value={newUserForm.status}
+                    onChange={(e) => setNewUserForm({ ...newUserForm, status: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                  >
+                    {["active", "inactive", "suspended"].map((value) => <option key={value}>{value}</option>)}
+                  </select>
+                </label>
+              )}
+              <div className="flex items-end gap-2">
+                <button
+                  type="submit"
+                  disabled={creatingUser}
+                  className="flex-1 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                >
+                  {creatingUser ? "Creating…" : "Create Account"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAddUser(false)}
+                  className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[650px]">
+            <table className="w-full min-w-[820px]">
               <thead>
                 <tr className={tableHeadClass}>
                   <th className="px-4 py-3">Name</th>
+                  <th className="px-4 py-3">ID</th>
                   <th className="px-4 py-3">Email</th>
                   <th className="px-4 py-3">Department</th>
+                  <th className="px-4 py-3">Semester</th>
                   <th className="px-4 py-3">Role</th>
                   <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Edit</th>
+                  <th className="px-4 py-3">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -637,8 +891,10 @@ export default function AdminDashboard() {
                   <React.Fragment key={user.id}>
                   <tr className="hover:bg-slate-800/30">
                     <td className={`${cellClass} font-medium text-slate-100`}>{user.name}</td>
+                    <td className={`${cellClass} font-mono text-indigo-300`}>{user.institutional_id || "—"}</td>
                     <td className={cellClass}>{user.email}</td>
                     <td className={cellClass}>{user.department || "Not assigned"}</td>
+                    <td className={cellClass}>{user.role === "STUDENT" ? (user.semester || "Not assigned") : "—"}</td>
                     <td className={`${cellClass} capitalize`}>{user.role.toLowerCase()}</td>
                     <td className={cellClass}>
                       <span className={`rounded-full px-2 py-1 text-[10px] capitalize ${user.status === "active" ? "bg-emerald-500/10 text-emerald-300" : "bg-slate-700 text-slate-300"}`}>
@@ -646,31 +902,54 @@ export default function AdminDashboard() {
                       </span>
                     </td>
                     <td className={cellClass}>
-                      <button
-                        type="button"
-                        onClick={() => setEditingUser({
-                          id: user.id,
-                          name: user.name,
-                          status: (user.status || "active").toLowerCase(),
-                          department_id: user.department_id || "",
-                        })}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2 py-1 text-[10px] text-slate-200 hover:border-indigo-500"
-                      >
-                        <Pencil size={12} /> Edit
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setEditingUser({
+                            id: user.id,
+                            role: user.role,
+                            name: user.name,
+                            institutional_id: user.institutional_id || "",
+                            semester: user.semester || "",
+                            status: (user.status || "active").toLowerCase(),
+                            department_id: user.department_id || "",
+                          })}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2 py-1 text-[10px] text-slate-200 hover:border-indigo-500"
+                        >
+                          <Pencil size={12} /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteUser(user)}
+                          disabled={user.id === currentUserId || deletingUserId === user.id}
+                          title={user.id === currentUserId ? "Cannot delete your own account" : "Delete user"}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-500/20 px-2 py-1 text-[10px] text-rose-300 hover:border-rose-500 disabled:opacity-30"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                   {editingUser?.id === user.id && (
                     <tr>
-                      <td colSpan="6" className="border-b border-slate-800 p-3">
-                        <form onSubmit={saveUser} className="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_auto_auto]">
+                      <td colSpan="8" className="border-b border-slate-800 bg-slate-950/50 p-3">
+                        <form onSubmit={saveUser} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[1fr_0.8fr_1fr_0.9fr_0.8fr_auto_auto]">
                           <input
                             aria-label={`Edit name for ${user.email}`}
                             value={editingUser.name}
                             maxLength={150}
                             required
+                            placeholder="Full name"
                             onChange={(event) => setEditingUser({ ...editingUser, name: event.target.value })}
                             className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                          />
+                          <input
+                            aria-label={`Edit ID for ${user.email}`}
+                            value={editingUser.institutional_id}
+                            maxLength={64}
+                            placeholder="ID code"
+                            onChange={(event) => setEditingUser({ ...editingUser, institutional_id: event.target.value })}
+                            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-mono text-white"
                           />
                           <select
                             aria-label={`Edit department for ${user.email}`}
@@ -683,6 +962,21 @@ export default function AdminDashboard() {
                               <option key={department.id} value={department.id}>{department.name}</option>
                             ))}
                           </select>
+                          {editingUser.role === "STUDENT" ? (
+                            <select
+                              aria-label={`Edit semester for ${user.email}`}
+                              value={editingUser.semester}
+                              onChange={(event) => setEditingUser({ ...editingUser, semester: event.target.value })}
+                              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                            >
+                              <option value="">No semester</option>
+                              {["Semester 1", "Semester 2", "Semester 3", "Semester 4", "Semester 5", "Semester 6", "Semester 7", "Semester 8"].map((sem) => (
+                                <option key={sem} value={sem}>{sem}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="flex items-center px-2 text-[11px] text-slate-500">N/A</span>
+                          )}
                           <select
                             aria-label={`Edit status for ${user.email}`}
                             value={editingUser.status}
@@ -705,7 +999,7 @@ export default function AdminDashboard() {
                 ))}
                 {filteredUsers.length === 0 && (
                   <tr>
-                    <td colSpan="6" className="px-4 py-8 text-center text-xs text-slate-500">
+                    <td colSpan="8" className="px-4 py-8 text-center text-xs text-slate-500">
                       No campus users match your search.
                     </td>
                   </tr>

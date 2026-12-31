@@ -46,6 +46,7 @@ class StudentNoticeCreate(BaseModel):
 
 class StudentProfileUpdate(BaseModel):
     full_name: str = Field(min_length=1, max_length=150)
+    semester: str | None = Field(default=None, max_length=64)
 
     model_config = ConfigDict(extra="forbid")
 
@@ -55,7 +56,7 @@ async def update_student_profile(
     payload: StudentProfileUpdate,
     principal: StudentAccess,
     session: TenantSession,
-) -> dict[str, str]:
+) -> dict[str, str | None]:
     user = await session.scalar(
         select(User).where(
             User.id == principal.user_id,
@@ -69,8 +70,15 @@ async def update_student_profile(
     if not full_name:
         raise HTTPException(status_code=422, detail="Name cannot be blank.")
     user.full_name = full_name
+    if payload.semester is not None:
+        user.semester = payload.semester.strip() or None
     await session.flush()
-    return {"id": str(user.id), "full_name": user.full_name}
+    return {
+        "id": str(user.id),
+        "full_name": user.full_name,
+        "semester": user.semester,
+        "institutional_id": user.institutional_id,
+    }
 
 
 @router.get("/me/attendance", response_model=list[AttendanceRead])
