@@ -72,6 +72,7 @@ class CampusUserUpdate(BaseModel):
     department_id: UUID | None = None
     institutional_id: str | None = Field(default=None, max_length=64)
     semester: str | None = Field(default=None, max_length=64)
+    new_password: str | None = Field(default=None, min_length=6, max_length=256)
 
     model_config = ConfigDict(extra="forbid")
 
@@ -91,7 +92,7 @@ class CampusUserUpdate(BaseModel):
             return None
         return v
 
-    @field_validator("institutional_id", "semester", mode="before")
+    @field_validator("institutional_id", "semester", "new_password", mode="before")
     @classmethod
     def normalize_optional_str(cls, v: object) -> object:
         if isinstance(v, str):
@@ -533,6 +534,9 @@ async def update_campus_user(
     user.full_name = name
     user.status = payload.status
     user.department_id = payload.department_id
+    if payload.new_password:
+        user.password_hash = hash_password(payload.new_password)
+        user.auth_version += 1
     await session.flush()
     department_name = await session.scalar(
         select(Department.name).where(

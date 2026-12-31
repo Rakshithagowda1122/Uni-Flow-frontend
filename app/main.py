@@ -32,6 +32,7 @@ TENANT_TABLES = (
     "student_marks",
     "academic_calendar_entries",
     "faculty_attendance",
+    "password_reset_tokens",
 )
 
 

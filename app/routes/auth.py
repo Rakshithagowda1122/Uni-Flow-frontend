@@ -1,5 +1,8 @@
+import hashlib
 import re
+import secrets
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -16,7 +19,7 @@ from app.dependencies.auth import (
     UserRole,
     get_current_principal,
 )
-from app.models import College, Department, PortalDashboard, User
+from app.models import College, Department, PasswordResetToken, PortalDashboard, User
 from app.security import (
     SESSION_COOKIE_NAME,
     create_access_token,
@@ -75,6 +78,37 @@ class RegisterRequest(BaseModel):
     @field_validator("college_slug", "department_name", "semester", mode="before")
     @classmethod
     def strip_optional_text(cls, value: object) -> object:
+        if isinstance(value, str):
+            trimmed = value.strip()
+            return trimmed or None
+        return value
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=255)
+    college_slug: str | None = Field(default=None, max_length=63)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("college_slug", mode="before")
+    @classmethod
+    def normalize_college_slug(cls, value: object) -> object:
+        if isinstance(value, str):
+            trimmed = value.strip()
+            return trimmed or None
+        return value
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=16, max_length=256)
+    new_password: str = Field(min_length=6, max_length=256)
+    college_slug: str | None = Field(default=None, max_length=63)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("college_slug", mode="before")
+    @classmethod
+    def normalize_college_slug(cls, value: object) -> object:
         if isinstance(value, str):
             trimmed = value.strip()
             return trimmed or None
@@ -604,6 +638,164 @@ async def get_session(principal: CurrentPrincipal) -> dict[str, object]:
                 "authenticated": True,
                 "user": _serialize_user(user, college, department),
             }
+
+
+def _hash_reset_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.strip().encode("utf-8")).hexdigest()
+
+
+@router.post("/forgot-password")
+async def forgot_password(payload: ForgotPasswordRequest) -> dict[str, str | None]:
+    normalized_email = payload.email.strip().lower()
+    is_dev_mode = get_settings().environment.lower() in {"development", "test"}
+    generic_message = (
+        "If an active account matches that email for the selected institution, "
+        "a password reset token has been generated."
+    )
+    issued_dev_token: str | None = None
+
+    try:
+        session_factory = get_session_factory()
+        async with session_factory() as session:
+            async with session.begin():
+                if payload.college_slug:
+                    colleges = (
+                        await session.scalars(
+                            select(College).where(
+                                College.slug == payload.college_slug,
+                                College.status == "active",
+                            )
+                        )
+                    ).all()
+                else:
+                    colleges = (
+                        await session.scalars(
+                            select(College)
+                            .where(College.status == "active")
+                            .order_by(College.created_at)
+                        )
+                    ).all()
+
+                for college in colleges:
+                    await session.execute(
+                        text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"),
+                        {"tenant_id": str(college.id)},
+                    )
+                    user = await session.scalar(
+                        select(User).where(
+                            User.college_id == college.id,
+                            func.lower(User.email) == normalized_email,
+                            User.status == "active",
+                        )
+                    )
+                    if user is not None:
+                        raw_token = secrets.token_urlsafe(32)
+                        session.add(
+                            PasswordResetToken(
+                                college_id=college.id,
+                                user_id=user.id,
+                                token_hash=_hash_reset_token(raw_token),
+                                expires_at=datetime.now(timezone.utc) + timedelta(minutes=30),
+                            )
+                        )
+                        await session.flush()
+                        if is_dev_mode:
+                            issued_dev_token = raw_token
+                        break
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to process password reset right now. Please try again shortly.",
+        ) from exc
+
+    response_payload: dict[str, str | None] = {"message": generic_message}
+    if issued_dev_token is not None:
+        response_payload["reset_token"] = issued_dev_token
+    return response_payload
+
+
+@router.post("/reset-password")
+async def reset_password(payload: ResetPasswordRequest) -> dict[str, str]:
+    token_hash = _hash_reset_token(payload.token)
+    now = datetime.now(timezone.utc)
+    try:
+        session_factory = get_session_factory()
+        async with session_factory() as session:
+            async with session.begin():
+                if payload.college_slug:
+                    colleges = (
+                        await session.scalars(
+                            select(College).where(
+                                College.slug == payload.college_slug,
+                                College.status == "active",
+                            )
+                        )
+                    ).all()
+                else:
+                    colleges = (
+                        await session.scalars(
+                            select(College)
+                            .where(College.status == "active")
+                            .order_by(College.created_at)
+                        )
+                    ).all()
+
+                matched_token: PasswordResetToken | None = None
+                matched_college: College | None = None
+                for college in colleges:
+                    await session.execute(
+                        text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"),
+                        {"tenant_id": str(college.id)},
+                    )
+                    candidate = await session.scalar(
+                        select(PasswordResetToken).where(
+                            PasswordResetToken.college_id == college.id,
+                            PasswordResetToken.token_hash == token_hash,
+                            PasswordResetToken.used_at.is_(None),
+                            PasswordResetToken.expires_at > now,
+                        )
+                    )
+                    if candidate is not None:
+                        matched_token = candidate
+                        matched_college = college
+                        break
+
+                if matched_token is None or matched_college is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Invalid or expired password reset token. Please request a new one.",
+                    )
+
+                await session.execute(
+                    text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"),
+                    {"tenant_id": str(matched_college.id)},
+                )
+                user = await session.scalar(
+                    select(User).where(
+                        User.id == matched_token.user_id,
+                        User.college_id == matched_college.id,
+                    )
+                )
+                if user is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Associated account was not found.",
+                    )
+
+                user.password_hash = hash_password(payload.new_password)
+                user.auth_version += 1
+                matched_token.used_at = now
+                await session.flush()
+                return {
+                    "message": "Your password has been reset successfully. You can now sign in with your new password."
+                }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to reset password right now. Please try again shortly.",
+        ) from exc
 
 
 @router.post("/logout")

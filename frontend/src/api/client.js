@@ -87,6 +87,8 @@ export async function apiRequest(endpoint, options = {}) {
     !normalizedEndpoint.includes("/auth/register") &&
     !normalizedEndpoint.includes("/auth/campuses") &&
     !normalizedEndpoint.includes("/auth/session") &&
+    !normalizedEndpoint.includes("/auth/forgot-password") &&
+    !normalizedEndpoint.includes("/auth/reset-password") &&
     typeof window !== "undefined"
   ) {
     clearClientSession();
@@ -108,7 +110,16 @@ export async function apiRequest(endpoint, options = {}) {
     if (typeof detail === "string") {
       message = detail;
     } else if (Array.isArray(detail)) {
-      message = detail.map((err) => err.msg || JSON.stringify(err)).join(", ");
+      message = detail
+        .map((err) => {
+          const field = Array.isArray(err?.loc) ? err.loc[err.loc.length - 1] : "";
+          const raw = err?.msg || "";
+          if (field === "email" || raw.includes("String should match pattern")) {
+            return "Please enter a valid email address (for example: name@gmail.com).";
+          }
+          return raw || JSON.stringify(err);
+        })
+        .join(", ");
     } else if (detail?.message) {
       message = detail.message;
     } else {

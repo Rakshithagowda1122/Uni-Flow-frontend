@@ -65,6 +65,15 @@ export default function Login({ initialMode = "login" }) {
   const [departmentName, setDepartmentName] = useState("");
   const [semester, setSemester] = useState("Semester 1");
 
+  // Forgot / Reset Password states
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
+  const [resetStep, setResetStep] = useState("request");
+  const [resetToken, setResetToken] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [devResetTokenIssued, setDevResetTokenIssued] = useState(false);
+  const [successMessage, setSuccessMessage] = useState("");
+
   const [errorMessage, setErrorMessage] = useState(() => {
     const logoutError = sessionStorage.getItem("uniflow_logout_error") || "";
     sessionStorage.removeItem("uniflow_logout_error");
@@ -166,12 +175,122 @@ export default function Login({ initialMode = "login" }) {
       .slice(0, 2) || "UF";
 
   const handleModeSwitch = (nextMode) => {
+    setShowForgotPassword(false);
+    setResetStep("request");
     setErrorMessage("");
+    setSuccessMessage("");
     setScanSuccess(false);
     if (nextMode === "register" && selectedRole === "admin") {
       setSelectedRole("student");
     }
     navigate(nextMode === "register" ? "/register" : "/login", { replace: true });
+  };
+
+  const openForgotPassword = () => {
+    setShowForgotPassword(true);
+    setResetStep("request");
+    setResetToken("");
+    setNewPassword("");
+    setConfirmNewPassword("");
+    setDevResetTokenIssued(false);
+    setErrorMessage("");
+    setSuccessMessage("");
+    setScanSuccess(false);
+  };
+
+  const closeForgotPassword = () => {
+    setShowForgotPassword(false);
+    setResetStep("request");
+    setErrorMessage("");
+    setDevResetTokenIssued(false);
+  };
+
+  const handleRequestReset = async () => {
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(trimmedEmail)) {
+      setErrorMessage("Please enter a valid registered email address.");
+      return;
+    }
+    setErrorMessage("");
+    setSuccessMessage("");
+    setIsScanning(true);
+    setScanStepText("GENERATING RESET TOKEN...");
+    try {
+      const payload = { email: trimmedEmail };
+      if (collegeSlug.trim()) payload.college_slug = collegeSlug.trim();
+      const res = await apiRequest("/auth/forgot-password", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      if (res?.reset_token) {
+        setResetToken(res.reset_token);
+        setDevResetTokenIssued(true);
+        setSuccessMessage(
+          "Reset token generated for local testing and filled in below. Set your new password now.",
+        );
+      } else {
+        setDevResetTokenIssued(false);
+        setSuccessMessage(
+          res?.message ||
+            "If an active account matches that email, a reset token has been issued.",
+        );
+      }
+      setResetStep("confirm");
+    } catch (error) {
+      setErrorMessage(
+        error.message || "Unable to request a password reset right now.",
+      );
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
+  const handleConfirmReset = async () => {
+    if (resetToken.trim().length < 16) {
+      setErrorMessage("Please enter a valid password reset token.");
+      return;
+    }
+    if (newPassword.length < 6) {
+      setErrorMessage("New password must be at least 6 characters long.");
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setErrorMessage("New passwords do not match.");
+      return;
+    }
+    setErrorMessage("");
+    setSuccessMessage("");
+    setIsScanning(true);
+    setScanStepText("UPDATING PASSWORD...");
+    try {
+      const payload = {
+        token: resetToken.trim(),
+        new_password: newPassword,
+      };
+      if (collegeSlug.trim()) payload.college_slug = collegeSlug.trim();
+      const res = await apiRequest("/auth/reset-password", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      setScanSuccess(true);
+      setSuccessMessage(
+        res?.message ||
+          "Your password has been reset successfully. Sign in with your new password.",
+      );
+      setPassword("");
+      setNewPassword("");
+      setConfirmNewPassword("");
+      setResetToken("");
+      setDevResetTokenIssued(false);
+      setShowForgotPassword(false);
+      setResetStep("request");
+    } catch (error) {
+      setErrorMessage(
+        error.message || "Invalid or expired password reset token.",
+      );
+    } finally {
+      setIsScanning(false);
+    }
   };
 
   const handleRoleChange = (role) => {
@@ -181,8 +300,13 @@ export default function Login({ initialMode = "login" }) {
   };
 
   const handleLogin = async () => {
-    if (!email.trim() || !password) {
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedEmail || !password) {
       setErrorMessage("Please enter your registered email address and password.");
+      return;
+    }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(trimmedEmail)) {
+      setErrorMessage("Please enter a valid email address (for example: name@gmail.com).");
       return;
     }
 
@@ -336,6 +460,14 @@ export default function Login({ initialMode = "login" }) {
   const handleSubmit = (event) => {
     event?.preventDefault();
     if (isScanning) return;
+    if (showForgotPassword) {
+      if (resetStep === "request") {
+        void handleRequestReset();
+      } else {
+        void handleConfirmReset();
+      }
+      return;
+    }
     if (mode === "register") {
       void handleRegister();
     } else {
@@ -371,6 +503,7 @@ export default function Login({ initialMode = "login" }) {
       <div className="flex flex-col lg:flex-row gap-6 max-w-5xl w-full z-10">
         {/* LEFT PANEL: AUTHENTICATION & REGISTRATION DECK */}
         <form
+          noValidate
           onSubmit={handleSubmit}
           className="flex-1 bg-slate-900/85 backdrop-blur-md border border-slate-800 rounded-2xl p-6 flex flex-col justify-between shadow-2xl"
         >
@@ -417,6 +550,7 @@ export default function Login({ initialMode = "login" }) {
             </div>
 
             {/* Mode Switch: Sign In vs Register */}
+            {!showForgotPassword && (
             <div className="grid grid-cols-2 gap-1 p-1 bg-slate-950/90 border border-slate-800 rounded-xl mb-4">
               <button
                 type="button"
@@ -441,8 +575,33 @@ export default function Login({ initialMode = "login" }) {
                 Create Account
               </button>
             </div>
+            )}
+
+            {/* Forgot Password Banner */}
+            {showForgotPassword && (
+              <div className="mb-4 rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-3 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold text-cyan-300">
+                    {resetStep === "request" ? "Forgot Password" : "Set New Password"}
+                  </p>
+                  <p className="text-[11px] text-slate-300 mt-0.5">
+                    {resetStep === "request"
+                      ? "Select your institution and enter your registered email address."
+                      : "Enter your reset token and choose a new password."}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeForgotPassword}
+                  className="shrink-0 text-[10px] font-mono text-cyan-300 hover:text-white border border-cyan-400/30 px-2.5 py-1 rounded-lg cursor-pointer"
+                >
+                  Back
+                </button>
+              </div>
+            )}
 
             {/* Role Selector Tabs */}
+            {!showForgotPassword && (
             <div className="flex gap-2 p-1 bg-slate-950 border border-slate-800 rounded-xl mb-5 relative">
               {roleTabs.map(({ key, label }) => (
                 <button
@@ -474,6 +633,7 @@ export default function Login({ initialMode = "login" }) {
                 </button>
               ))}
             </div>
+            )}
 
             {/* Form Inputs */}
             <div className="space-y-3.5">
@@ -507,7 +667,7 @@ export default function Login({ initialMode = "login" }) {
                 </div>
               )}
 
-              {mode === "register" && (
+              {!showForgotPassword && mode === "register" && (
                 <>
                   <div className="grid gap-3.5 sm:grid-cols-2">
                     <div>
@@ -615,11 +775,14 @@ export default function Login({ initialMode = "login" }) {
                 </>
               )}
 
+              {(!showForgotPassword || resetStep === "request") && (
               <div>
                 <div className="flex justify-between text-[10px] text-slate-400 mb-1 font-mono">
                   <span>EMAIL ADDRESS</span>
                   <span className="text-cyan-400">
-                    {ROLE_LABELS[activeRole].toUpperCase()} ACCOUNT
+                    {showForgotPassword
+                      ? "ACCOUNT RECOVERY"
+                      : `${ROLE_LABELS[activeRole].toUpperCase()} ACCOUNT`}
                   </span>
                 </div>
                 <input
@@ -628,26 +791,90 @@ export default function Login({ initialMode = "login" }) {
                   autoComplete="email"
                   placeholder={
                     activeRole === "admin"
-                      ? "admin@college.edu"
+                      ? "admin@institution.edu"
                       : activeRole === "faculty"
-                        ? "faculty@college.edu"
-                        : "student@college.edu"
+                        ? "faculty@gmail.com"
+                        : "name@gmail.com"
                   }
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className={inputClass}
                 />
               </div>
+              )}
 
+              {showForgotPassword && resetStep === "confirm" && (
+                <div className="space-y-3.5">
+                  <div>
+                    <div className="flex justify-between text-[10px] text-slate-400 mb-1 font-mono">
+                      <span>RESET TOKEN</span>
+                      {devResetTokenIssued && (
+                        <span className="text-emerald-400">AUTO-FILLED (LOCAL DEV)</span>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Paste your password reset token"
+                      value={resetToken}
+                      onChange={(e) => setResetToken(e.target.value)}
+                      className={inputClass}
+                    />
+                  </div>
+                  <div className="grid gap-3.5 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1 font-mono">
+                        NEW PASSWORD
+                      </label>
+                      <input
+                        type={showPassword ? "text" : "password"}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        placeholder="Min. 6 characters"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1 font-mono">
+                        CONFIRM NEW PASSWORD
+                      </label>
+                      <input
+                        type={showPassword ? "text" : "password"}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        placeholder="Re-enter password"
+                        value={confirmNewPassword}
+                        onChange={(e) => setConfirmNewPassword(e.target.value)}
+                        className={inputClass}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {!showForgotPassword && (
               <div
                 className={`grid gap-3.5 ${
                   mode === "register" ? "sm:grid-cols-2" : "grid-cols-1"
                 }`}
               >
                 <div>
-                  <label className="block text-[10px] text-slate-400 mb-1 font-mono">
-                    PASSWORD
-                  </label>
+                  <div className="flex justify-between items-center text-[10px] text-slate-400 mb-1 font-mono">
+                    <label>PASSWORD</label>
+                    {mode === "login" && (
+                      <button
+                        type="button"
+                        onClick={openForgotPassword}
+                        className="text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                      >
+                        Forgot password?
+                      </button>
+                    )}
+                  </div>
                   <div className="relative">
                     <input
                       type={showPassword ? "text" : "password"}
@@ -692,13 +919,29 @@ export default function Login({ initialMode = "login" }) {
                   </div>
                 )}
               </div>
+              )}
 
               {/* Info note for Admin accounts */}
-              {mode === "register" && (
+              {!showForgotPassword && mode === "register" && (
                 <p className="text-[11px] text-slate-500">
                   Administrator accounts are managed and provisioned directly by authorized college administrators.
                 </p>
               )}
+
+              {/* Success message */}
+              <AnimatePresence>
+                {successMessage && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: "auto" }}
+                    exit={{ opacity: 0, height: 0 }}
+                    role="status"
+                    className="text-xs text-emerald-300 font-mono bg-emerald-500/10 border border-emerald-500/30 p-2.5 rounded-lg"
+                  >
+                    {successMessage}
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
               {/* Error messages */}
               <AnimatePresence>
@@ -738,6 +981,12 @@ export default function Login({ initialMode = "login" }) {
                   <span className="w-2 h-2 rounded-full bg-slate-950 animate-ping" />
                   {scanStepText}
                 </span>
+              ) : showForgotPassword ? (
+                resetStep === "request" ? (
+                  <>SEND RESET TOKEN {"\u2922"}</>
+                ) : (
+                  <>RESET PASSWORD {"\u2922"}</>
+                )
               ) : mode === "register" ? (
                 <>
                   REGISTER AS {ROLE_LABELS[activeRole].toUpperCase()} {"\u2922"}
@@ -750,7 +999,15 @@ export default function Login({ initialMode = "login" }) {
             </motion.button>
 
             <p className="text-center text-xs text-slate-400">
-              {mode === "register" ? (
+              {showForgotPassword ? (
+                <button
+                  type="button"
+                  onClick={closeForgotPassword}
+                  className="text-cyan-400 hover:text-cyan-300 font-semibold cursor-pointer"
+                >
+                  Back to Sign In
+                </button>
+              ) : mode === "register" ? (
                 <>
                   Already have an account?{" "}
                   <button

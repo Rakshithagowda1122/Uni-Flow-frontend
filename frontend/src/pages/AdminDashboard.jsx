@@ -348,15 +348,19 @@ export default function AdminDashboard() {
           : null;
       const status = (editingUser.status || "active").toLowerCase().trim();
 
+      const updateBody = {
+        name: editingUser.name.trim(),
+        status,
+        department_id,
+        institutional_id: editingUser.institutional_id?.trim() || null,
+        semester: editingUser.role === "STUDENT" ? (editingUser.semester?.trim() || null) : null,
+      };
+      if (editingUser.new_password?.trim()) {
+        updateBody.new_password = editingUser.new_password.trim();
+      }
       const updated = await apiRequest(`/admin/users/${editingUser.id}`, {
         method: "PUT",
-        body: JSON.stringify({
-          name: editingUser.name.trim(),
-          status,
-          department_id,
-          institutional_id: editingUser.institutional_id?.trim() || null,
-          semester: editingUser.role === "STUDENT" ? (editingUser.semester?.trim() || null) : null,
-        }),
+        body: JSON.stringify(updateBody),
       });
       setUsers((current) => current.map((user) => user.id === updated.id ? updated : user));
       setEditingUser(null);
@@ -913,6 +917,7 @@ export default function AdminDashboard() {
                             semester: user.semester || "",
                             status: (user.status || "active").toLowerCase(),
                             department_id: user.department_id || "",
+                            new_password: "",
                           })}
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2 py-1 text-[10px] text-slate-200 hover:border-indigo-500"
                         >
@@ -933,7 +938,7 @@ export default function AdminDashboard() {
                   {editingUser?.id === user.id && (
                     <tr>
                       <td colSpan="8" className="border-b border-slate-800 bg-slate-950/50 p-3">
-                        <form onSubmit={saveUser} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[1fr_0.8fr_1fr_0.9fr_0.8fr_auto_auto]">
+                        <form onSubmit={saveUser} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[1fr_0.75fr_0.95fr_0.85fr_0.75fr_0.9fr_auto_auto]">
                           <input
                             aria-label={`Edit name for ${user.email}`}
                             value={editingUser.name}
@@ -985,6 +990,16 @@ export default function AdminDashboard() {
                           >
                             {["active", "inactive", "suspended"].map((value) => <option key={value}>{value}</option>)}
                           </select>
+                          <input
+                            aria-label={`Reset password for ${user.email}`}
+                            type="password"
+                            minLength={6}
+                            maxLength={256}
+                            value={editingUser.new_password || ""}
+                            placeholder="New password (optional)"
+                            onChange={(event) => setEditingUser({ ...editingUser, new_password: event.target.value })}
+                            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                          />
                           <button type="submit" disabled={savingUserId === user.id} className="rounded-lg bg-indigo-500 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
                             {savingUserId === user.id ? "Saving…" : "Save"}
                           </button>
